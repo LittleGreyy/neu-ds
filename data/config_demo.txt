@@ -1,19 +1,7 @@
-# 银行客户业务模拟 —— 参数配置
-# 修改后用  bank_sim --config data/config_demo.txt --random --out out  运行
-
-windows = 4              # 窗口总数 N
-special_windows = 1      # 其中可办理特殊业务的窗口数
-
-open  = 9:00             # 开始营业
-close = 17:00            # 停止取号（在场客户仍会办完）
-
-general_min = 1          # 一般业务办理时长下限（分钟）
-general_max = 5          # 一般业务办理时长上限（分钟），需求规定 <= 5
-special_min = 3          # 特殊业务办理时长下限（分钟）
-special_max = 15         # 特殊业务办理时长上限（分钟），需求规定 <= 15
-
-general_mean = 3         # 一般业务客户平均到达间隔（分钟）
-special_mean = 12        # 特殊业务客户平均到达间隔（分钟）
-
-seed = 2026              # 随机种子，同种子结果可复现
-serve_until_empty = 1    # 1=停止取号后办完在场客户；0=到点清场
+# bank-sim 参数配置示例（ConfigService::load 读取，key=value）
+# 一般业务 ≤ 5 分钟、特殊业务 ≤ 15 分钟，营业 480 分钟（8 小时）
+windowCount=4
+specialWindowCount=1
+openMinute=0
+closeMinute=480
+seed=20261209

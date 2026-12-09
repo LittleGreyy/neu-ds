@@ -1,4 +1,12 @@
-*.exe
+.idea/
+cmake-build-*/
+build/
+out/
 *.o
-bin/
-out_sample/
+*.obj
+*.exe
+*.out
+*.lib
+*.dll
+Thumbs.db
+.DS_Store

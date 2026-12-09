@@ -1,36 +1,21 @@
-# bank-sim Makefile —— 仅依赖 g++，无需 cmake
+# 不依赖 CMake 时的简易构建（g++ / MinGW）
 CXX      ?= g++
-CXXFLAGS ?= -std=c++17 -O2 -Wall -Wextra -Iinclude
-LDFLAGS  ?=
+CXXFLAGS ?= -std=c++17 -Wall -Wextra -I.
+SRC      := $(wildcard common/*.cpp dao/*.cpp service/*.cpp)
+OBJ      := $(SRC:.cpp=.o)
 
-ifeq ($(OS),Windows_NT)
-EXE := .exe
-endif
+.PHONY: all run test clean
+all: neu_ds
 
-CORE_SRC := $(filter-out src/main.cpp,$(wildcard src/*.cpp))
-HEADERS  := $(wildcard include/bank/*.h)
-TARGET    = bank_sim$(EXE)
-TEST_BIN  = bank_tests$(EXE)
+neu_ds: $(OBJ) main.cpp
+	$(CXX) $(CXXFLAGS) $(OBJ) main.cpp -o neu_ds
 
-.PHONY: all run test clean demo
+test: $(OBJ) tests/test_layers.cpp
+	$(CXX) $(CXXFLAGS) $(OBJ) tests/test_layers.cpp -o test_layers
+	./test_layers
 
-all: $(TARGET) $(TEST_BIN)
-
-$(TARGET): $(CORE_SRC) src/main.cpp $(HEADERS)
-	$(CXX) $(CXXFLAGS) -o $@ $(CORE_SRC) src/main.cpp $(LDFLAGS)
-
-$(TEST_BIN): $(CORE_SRC) tests/test_main.cpp $(HEADERS)
-	$(CXX) $(CXXFLAGS) -o $@ $(CORE_SRC) tests/test_main.cpp $(LDFLAGS)
-
-test: $(TEST_BIN)
-	./$(TEST_BIN)
-
-run: $(TARGET)
-	./$(TARGET)
-
-# 一键演示：跑随机场景并把报表导出到 out/
-demo: $(TARGET)
-	./$(TARGET) --random --out out
+run: all
+	./neu_ds
 
 clean:
-	rm -f $(TARGET) $(TEST_BIN) *.o
+	rm -f $(OBJ) neu_ds test_layers

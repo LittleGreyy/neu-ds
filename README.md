@@ -1,114 +1,84 @@
-# 银行客户业务模拟系统（Bank Queue Simulator）
+# neu-ds · 银行客户业务模拟系统（数据结构课程设计）
 
-> 数据结构课程设计 / C++ 课程设计 完整工程
-> 纯 C++17 标准库实现，零第三方依赖，Windows(MinGW) 与 Linux(g++) 均可编译
+C++17 实现的银行排队 / 业务窗口模拟，按 **实体层 → 操作实体层(DAO) → 业务层(Service) → 前端层(View)** 四层架构组织，**每一层对应一个文件夹**；持续存储使用 **MySQL 8.0**（库 `bank_sim`，用 DataGrip 管理）。
 
-## 一句话说明
+类图、供需关系与三人分工见 [`docs/`](docs/)，本工程目录结构完全按该设计落地。
 
-用**离散事件仿真**模拟银行一天的营业：客户随机到店取号 → 分一般/特殊两条队列等叫号 →
-N 个窗口按规则派号 → 分类统计每位客户的等候与逗留时间，并给出窗口利用率与排队瓶颈。
+## 目录结构（层 = 文件夹）
 
-## 30 秒上手
+```
+neu-ds/
+├── entity/     实体层   14 个实体 + 枚举，与 12 张表 1:1，只有字段与纯值计算
+├── dao/        操作实体层 泛型 BaseDao/BaseDaoImpl + DBUtil(MySQL) + 12 个具体 Dao
+├── service/    业务层   10 个 Service，按功能切片分给甲/乙/丙
+├── view/       前端层   【冻结】本次不分工、不实现，仅保留类名清单
+├── common/     横切     手写 SortedList / LinkedQueue / Random / Clock（课设核心）
+├── sql/        MySQL 建库建表脚本 schema.sql
+├── docs/       类图 3 张 + 分工方案 md + C++ 落地映射说明
+├── tests/      分层与数据结构自检 test_layers.cpp
+├── main.cpp    装配入口（非四层，仅冒烟演示）
+├── CMakeLists.txt / Makefile
+```
+
+依赖方向单向、可编译性即约束：
+
+```
+view(冻结) ──▶ service ──▶ dao ──▶ entity ──▶ MySQL(bank_sim)
+                  └────────┴────────┴──────▶ common（横切，可被各层使用）
+```
+
+C++ 中用命名空间固化层边界：`neu::bank::entity` / `::dao` / `::service` / `::view` / `::common`。
+
+## 技术栈与落地方式
+
+- **语言/标准**：C++17（CMake 3.20+），头文件名与设计类图类名一一对应。
+- **数据库**：MySQL 8.0，先用 `sql/schema.sql` 在 DataGrip 里建库 `bank_sim`；`dao/DBUtil` 封装 `mysql.h` / `libmysql`。
+- **双后端（重要）**：CMake 选项 `NEU_DS_USE_MYSQL` 默认 **OFF**，DAO 走内存后端，课设演示**无需启动数据库**即可编译运行；置 **ON** 时自动查找本机 `C:/Program Files/MySQL/MySQL Server 8.0` 的头与 `libmysql.lib`，走真实 SQL。两种后端接口完全一致，切换不改实体层与 Service 层。
+- **数据结构（课设核心）**：`common/SortedList.h` 是手写有序链表（稳定插入，支撑事件表 / Top-N），`common/LinkedQueue.h` 是手写链式队列（叫号与派号回收），均不依赖 STL 容器，为模板类。
+
+## 构建与运行
+
+CLion：直接 Open 本目录，`CMakeLists.txt` 自动识别，运行目标 `neu_ds` 或 `test_layers`。
+
+命令行：
 
 ```bash
-# 1) 编译（二选一）
-make                       # 方式一：直接编译出 bank_sim 与 bank_tests
-# 或
-cmake -B build && cmake --build build      # 方式二：CMake
-
-# 2) 跑测试
-make test
-
-# 3) 跑一次默认场景（交互菜单）
-./bank_sim
-
-# 4) 命令行一次性跑完并导出报表
-./bank_sim --random --out out
-
-# 5) 用示例数据文件跑
-./bank_sim --config data/config_demo.txt --file data/customers_sample.csv --out out
+cmake -S . -B build
+cmake --build build
+./build/bin/neu_ds
+ctest --test-dir build --output-on-failure
 ```
 
-Windows 下可执行文件为 `bank_sim.exe`。
+或不用 CMake：
 
-## 需求对照表
-
-| 题目要求 | 实现位置 | 说明 |
-|---|---|---|
-| N 个窗口，一般/特殊两类业务 | `Bank`、`Window` | 窗口数可配置；`1..specialWindowCount` 为特殊窗口 |
-| 一般业务 ≤5 分钟，特殊业务 ≤15 分钟 | `ServiceLimits` | 时长在 `[min,max]` 上均匀分布，可调参 |
-| 取号机 + 等候区叫号 | `LinkedQueue<Customer*>` ×2 | 一般/特殊各一条链式队列，FIFO |
-| **采用有序链表、队列** | `SortedList<T>`、`LinkedQueue<T>` | 事件表用有序链表；排行用有序链表；叫号用链式队列 |
-| 随机 / 文件 / 人工输入 | `RandomInput`、`FileInput`、`ManualInput` | 统一抽象为 `InputSource` 策略 |
-| 分类统计逗留时间与人数 | `Statistics` | 一般/特殊/合计三组：人数、平均/最长/标准差 |
-| 特殊窗口空闲可办一般业务 | `Bank::dispatch()` 规则 R3 | 且特殊号优先，避免特殊客户被饿死 |
-| 查询与更新数据 | `History` | 按票号/类别/窗口/Top-K 查询；可修正、改类、删除 |
-| 其它扩展 | 见下 | 事件日志、敏感性对比、利特尔法则自校验、CSV/TXT 报表 |
-
-## 扩展功能（超出题面要求）
-
-1. **利特尔法则自校验**：报表自动比较“实测时间平均队长”与“到达率×平均等候”，
-   两者在数学上应严格相等，实测偏差 0.00%，可用于检验仿真逻辑是否写错。
-2. **窗口数量敏感性对比**：固定随机种子（客流不变），只改窗口数批量仿真，
-   直接输出“加窗口能换来多少体验提升”的边际效益表。
-3. **完整事件日志**：到达 / 叫号 / 离开三类事件带时间戳，可回溯任意一位客户的经历。
-4. **报表导出**：`customers.csv`、`windows.csv`、`hourly.csv`、`summary.csv`、`report.txt`。
-5. **数据可复现**：同一种子结果完全一致；到达流与服务流使用两条独立随机数流，
-   做单变量对比实验时不会互相干扰。
-
-## 目录结构
-
-```
-bank-sim/
-├── include/bank/          # 头文件（接口与数据结构）
-│   ├── Types.h            # 业务类型、时限、时钟换算
-│   ├── SortedList.h       # 有序链表（模板）
-│   ├── LinkedQueue.h      # 链式队列（模板）
-│   ├── Customer.h         # 客户实体
-│   ├── Window.h           # 窗口实体
-│   ├── Event.h            # 离散事件
-│   ├── Config.h           # 参数与配置文件
-│   ├── InputRecord.h      # 输入域对象
-│   ├── InputSource.h      # 三种输入方式（策略模式）
-│   ├── Random.h           # 随机数流
-│   ├── Bank.h             # 仿真引擎
-│   ├── Result.h           # 仿真结果
-│   ├── Statistics.h       # 统计
-│   ├── History.h          # 查询与更新
-│   ├── ReportWriter.h     # 报表输出
-│   └── App.h              # 交互界面
-├── src/                   # 对应实现
-├── tests/test_main.cpp    # 单元测试（138 项断言，零依赖）
-├── data/                  # 示例配置与示例客流
-├── docs/                  # 软件工程全套文档
-├── out/                   # 报表输出目录
-├── CMakeLists.txt
-└── Makefile
+```bash
+make run     # 编译并运行
+make test    # 编译并运行自检
 ```
 
-## 文档索引
+启用真实 MySQL：
 
-| 文档 | 内容 |
+```bash
+cmake -S . -B build -DNEU_DS_USE_MYSQL=ON
+```
+
+## 三人分工（按功能切片，每人在三层都有自己的类）
+
+- **甲 · S1 输入与配置域**（数据接入 / 参数管理类）：`SimulationConfig` / `ServiceLimits` / `InputRecord`、`ConfigDao` / `InputRecordDao`、`ConfigService` 与三种输入策略、`Clock` / `SortedList<T>`。
+- **乙 · S2 仿真与派号域**（核心算法 / 事务处理类）：`Customer` / `Event` / `Window` / `SimulationResult` 等、5 个 Dao、`BankService` / `SimulationRunService`、`LinkedQueue<T>` / `Random`。
+- **丙 · S3 统计与数据服务域**（分析查询 / 持久化服务类）：5 个报表侧实体、5 个业务侧 Dao + 公共 `BaseDao` / `BaseDaoImpl` / `DBUtil`、`StatisticsService` / `HistoryService` / `SensitivityService`。
+
+`view/` 冻结不分工；参考项目里的 AI API 接口未纳入任何一层。
+
+## 实现状态
+
+| 部分 | 状态 |
 |---|---|
-| [docs/00-项目概述与开发计划.md](docs/00-项目概述与开发计划.md) | 背景、目标、开发过程、里程碑、风险 |
-| [docs/01-需求规格说明书.md](docs/01-需求规格说明书.md) | 用例、功能需求 FR-01~FR-14、业务规则、非功能需求 |
-| [docs/02-概要设计说明书.md](docs/02-概要设计说明书.md) | 架构图、**类图**、**时序图**、状态图、数据结构选型 |
-| [docs/03-详细设计说明书.md](docs/03-详细设计说明书.md) | 逐类接口、关键算法、复杂度、边界处理 |
-| [docs/04-测试报告.md](docs/04-测试报告.md) | 测试策略、用例表、真实运行结果、缺陷记录 |
-| [docs/05-用户手册.md](docs/05-用户手册.md) | 编译、运行、菜单、文件格式、FAQ |
-| [docs/06-需求追踪矩阵.md](docs/06-需求追踪矩阵.md) | 需求 → 设计 → 代码 → 测试 的完整追溯 |
+| `common/` 两个容器 + Random + Clock | 完整实现，可直接用于课设验收 |
+| `entity/` 全部实体字段与纯值方法 | 完整定义 |
+| `dao/` 泛型 CRUD + DBUtil 双后端 | 完整骨架（内存后端可用，MySQL 分支接口齐备） |
+| `sql/schema.sql` 12 张表 | 可直接执行 |
+| `service/` 仿真主循环与统计口径 | 可运行骨架，标注 `TODO(甲/乙/丙)` 处由对应成员补全 |
+| `view/` | 冻结 |
 
-> 文档中的图使用 Mermaid 语法，可用 Typora / VS Code(Markdown Preview Mermaid) / GitHub 直接渲染。
-
-## 默认参数下的仿真结论（种子 2026）
-
-| 指标 | 数值 |
-|---|---|
-| 来客总数 | 200 人（一般 161 / 特殊 39） |
-| 平均逗留 | 6.83 分钟（一般 3.14 / 特殊 22.09） |
-| 平均等候 | 2.56 分钟 |
-| 窗口平均利用率 | 40.8%（特殊窗口 72.2%，普通窗口 49.0%/27.2%/15.0%） |
-| 瓶颈 | 只有 1 个特殊窗口，特殊业务平均等候 12.49 分钟、最长 34.29 分钟 |
-
-把特殊窗口从 1 增到 2，特殊业务平均逗留从 22.09 分钟降到 11.64 分钟（−47%），
-再增到 3 只降到 9.71 分钟（边际收益递减）——这就是本程序能给出的排班决策依据。
+> 本工程是「按设计类图重写后的分层骨架」，用于三人按切片并行补全；原 MVC 版完整实现保留在 Git 历史（`41b95c2`）中，可随时回溯。

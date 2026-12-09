@@ -1,21 +1,22 @@
+// main.cpp —— 程序入口
+//
+// Windows 控制台默认使用 GBK 代码页，直接输出 UTF-8 中文会乱码，
+// 因此启动时把输入/输出代码页切换为 UTF-8（源文件本身以 UTF-8 保存）。
 #include <iostream>
 
-#include "bank/types.h"
-#include "ui/menu.h"
+#include "bank/App.h"
 
-int main() {
-    std::cout << "neu-ds / A3 银行业务模拟（基本任务阶段）\n";
-    std::cout << "一般业务上限 " << bank::kGeneralServiceLimit
-              << " 分钟，特殊业务上限 " << bank::kSpecialServiceLimit << " 分钟\n";
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
-    // 口径自检：逗留 = 离开 - 到达，等待 = 开始办理 - 到达，两者不能混用
-    bank::Customer c;
-    c.arriveTime = 10;
-    c.startTime = 14;
-    c.leaveTime = 19;
-    std::cout << "示例：等待 " << c.waitTime() << " 分钟，逗留 "
-              << c.stayTime() << " 分钟\n";
+int main(int argc, char** argv) {
+#ifdef _WIN32
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+#endif
+    std::ios::sync_with_stdio(false);
 
-    std::cout << "框架已就绪，请按 docs/任务清单.md 分头补全 TODO。\n";
-    return 0;
+    bank::App app;
+    return app.run(argc, argv);
 }

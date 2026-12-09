@@ -1,58 +1,69 @@
+// Types.h —— 公共基础类型：业务分类、时限配置、时钟换算
 #pragma once
 
-#include <cstdint>
+#include <cmath>
+#include <string>
 
 namespace bank {
 
-// 课题要求原文：每个一般业务不超过 5 分钟，每个特殊业务不超过 15 分钟
-constexpr int kGeneralServiceLimit = 5;
-constexpr int kSpecialServiceLimit = 15;
-
-enum class BusinessType { General, Special };
-enum class CustomerState { Waiting, Serving, Done, Abandoned };
-enum class WindowType { General, Special };
-
-struct Customer {
-    int id = 0;                 // 取号
-    int arriveTime = 0;         // 相对营业开始的分钟
-    BusinessType type = BusinessType::General;
-    int serviceTime = 0;        // 预计办理时长（分钟）
-    int windowId = -1;          // 办理窗口，-1 表示未分配
-    int startTime = -1;         // 开始办理时刻
-    int leaveTime = -1;         // 离开时刻
-    CustomerState state = CustomerState::Waiting;
-
-    // 课题要求 (3) 统计的是逗留时间：离开 - 到达，含等待 + 办理
-    int stayTime() const { return leaveTime >= 0 ? leaveTime - arriveTime : -1; }
-    // 等待时间：开始办理 - 到达。不要拿它当逗留时间用
-    int waitTime() const { return startTime >= 0 ? startTime - arriveTime : -1; }
+// ---------------------------------------------------------------------------
+// 业务类型
+// ---------------------------------------------------------------------------
+// 设计说明：用强类型枚举而非裸 int，避免“一般/特殊”在函数间传来传去时被
+// 误传（例如把窗口类型当成业务类型）。同时便于后续扩展（如 VIP、对公）。
+enum class ServiceType {
+    General = 0, // 一般业务：单笔办理时间不超过 generalMax 分钟
+    Special = 1  // 特殊业务：单笔办理时间不超过 specialMax 分钟
 };
 
-struct Window {
-    int id = 0;
-    WindowType type = WindowType::General;
-    bool busy = false;
-    int busyUntil = 0;          // 当前业务办完的时刻
-    int currentCustomer = -1;
-    int servedCount = 0;        // 办理人数
-    int busyMinutes = 0;        // 占用分钟数，用于利用率统计
+inline const char* typeName(ServiceType t) {
+    return t == ServiceType::Special ? "特殊" : "一般";
+}
 
-    // 课题要求 (4)：特殊业务窗口空闲时可办理一般业务。
-    // 一般业务所有窗口都能办；特殊业务只有特殊窗口能办。
-    bool canServe(BusinessType t) const {
-        if (t == BusinessType::Special) return type == WindowType::Special;
-        return true;
+inline const char* typeCode(ServiceType t) {
+    return t == ServiceType::Special ? "S" : "G";
+}
+
+inline const char* typeFullName(ServiceType t) {
+    return t == ServiceType::Special ? "特殊业务" : "一般业务";
+}
+
+// ---------------------------------------------------------------------------
+// 业务办理时限
+// ---------------------------------------------------------------------------
+// 需求给定：一般业务 <= 5 分钟，特殊业务 <= 15 分钟。
+// 但“下限”并非需求规定，仿真中若一律取上限会让结果失真，因此额外引入
+// 下限，使服务时长在 [min, max] 上服从均匀分布（可持续调参做敏感性分析）。
+struct ServiceLimits {
+    double generalMin = 1.0;
+    double generalMax = 5.0;
+    double specialMin = 3.0;
+    double specialMax = 15.0;
+
+    double maxFor(ServiceType t) const {
+        return t == ServiceType::Special ? specialMax : generalMax;
+    }
+    double minFor(ServiceType t) const {
+        return t == ServiceType::Special ? specialMin : generalMin;
     }
 };
 
-// 全局唯一配置，由乙集中维护，禁止三人各写一份
-struct Config {
-    int windowCount = 4;
-    int specialWindowCount = 1;      // 其中特殊业务窗口数量
-    int openMinutes = 480;           // 营业时长（分钟）
-    int generalLimit = kGeneralServiceLimit;
-    int specialLimit = kSpecialServiceLimit;
-    unsigned seed = 20261209;        // 固定种子，保证实验可复现
+// ---------------------------------------------------------------------------
+// 时钟工具
+// ---------------------------------------------------------------------------
+// 内部统一使用“当日 0 点起的分钟数”作为时间单位（double），好处：
+//   1) 加减运算即时间差，不必处理跨小时进位；
+//   2) 与文件中的 "09:05:30" 可无损互转；
+//   3) 统计量的量纲天然是“分钟”，无需额外换算。
+struct Clock {
+    // 540.0 -> "09:00:00"
+    static std::string format(double minutes);
+    // "09:00:00" -> "09:00"（用于报告表头）
+    static std::string formatHM(double minutes);
+    // 支持 "9:00" / "09:00:00" / "540" 三种写法；解析失败返回 -1
+    static double parse(const std::string& text);
+
+    static constexpr double kMinutesPerDay = 24.0 * 60.0;
 };
 
 } // namespace bank

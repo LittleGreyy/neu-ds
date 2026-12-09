@@ -1,10 +1,4 @@
-.idea/
-cmake-build-*/
-*.iml
-build/
-*.o
-*.obj
 *.exe
-*.out
-Thumbs.db
-.DS_Store
+*.o
+bin/
+out_sample/

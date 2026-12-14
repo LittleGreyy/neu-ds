@@ -1,81 +1,76 @@
 #pragma once
-// 操作实体层 · 甲 · 对应表 `simulation_config`
-// findLatest() 配置快照；toRow/fromRow 只做「驼峰字段 ↔ 下划线列名」的值转换，不含 SQL
+// =============================================================================
+// dao/ConfigDao.h —— 操作 simulation_config 表
+// -----------------------------------------------------------------------------
+// 配置表很简单：每存一份配置就是一行，取的时候取最后一行（最新的）。
+// 表里没有「哪份是当前配置」的标记，用「最后插入的那行」来表示最新，
+// 这是最简单也最不容易出错的做法。
+// =============================================================================
+
 #include <optional>
 #include <string>
-#include <vector>
-#include "common/TextUtil.h"
+
 #include "dao/BaseDaoImpl.h"
 #include "entity/SimulationConfig.h"
 
-namespace neu::bank::dao {
+namespace neu {
+namespace bank {
+namespace dao {
 
 class ConfigDao : public BaseDaoImpl<entity::SimulationConfig> {
 public:
     ConfigDao() : BaseDaoImpl("simulation_config") {}
 
+    // 取最新的一份配置（最后插入的那行）
     std::optional<entity::SimulationConfig> findLatest() const {
-        if (this->rows_.empty()) return std::nullopt;
-        return this->rows_.back();
-    }
-
-    // 实体 → 一行（列名对应 sql/schema.sql 里的 simulation_config）
-    static Row toRow(const entity::SimulationConfig& e) {
-        Row row;
-        row["id"] = std::to_string(e.id);
-        row["window_count"] = std::to_string(e.windowCount);
-        row["special_window_count"] = std::to_string(e.specialWindowCount);
-        row["open_minute"] = std::to_string(e.openMinute);
-        row["close_minute"] = std::to_string(e.closeMinute);
-        row["general_min"] = std::to_string(e.limits.generalMin);
-        row["general_max"] = std::to_string(e.limits.generalMax);
-        row["special_min"] = std::to_string(e.limits.specialMin);
-        row["special_max"] = std::to_string(e.limits.specialMax);
-        row["general_arrival_mean"] = std::to_string(e.generalArrivalMean);
-        row["special_arrival_mean"] = std::to_string(e.specialArrivalMean);
-        row["seed"] = std::to_string(e.seed);
-        row["serve_until_empty"] = e.serveUntilEmpty ? "1" : "0";
-        return row;
-    }
-
-    // 一行 → 实体（缺列就保留默认值）
-    static entity::SimulationConfig fromRow(const Row& row) {
-        entity::SimulationConfig e;
-        e.id = readInt(row, "id", e.id);
-        e.windowCount = readInt(row, "window_count", e.windowCount);
-        e.specialWindowCount = readInt(row, "special_window_count", e.specialWindowCount);
-        e.openMinute = readInt(row, "open_minute", e.openMinute);
-        e.closeMinute = readInt(row, "close_minute", e.closeMinute);
-        e.limits.generalMin = readInt(row, "general_min", e.limits.generalMin);
-        e.limits.generalMax = readInt(row, "general_max", e.limits.generalMax);
-        e.limits.specialMin = readInt(row, "special_min", e.limits.specialMin);
-        e.limits.specialMax = readInt(row, "special_max", e.limits.specialMax);
-        e.generalArrivalMean = readDouble(row, "general_arrival_mean", e.generalArrivalMean);
-        e.specialArrivalMean = readDouble(row, "special_arrival_mean", e.specialArrivalMean);
-        e.seed = static_cast<std::uint32_t>(readInt(row, "seed", static_cast<int>(e.seed)));
-        e.serveUntilEmpty = readInt(row, "serve_until_empty", e.serveUntilEmpty ? 1 : 0) != 0;
-        return e;
+        if (rows_.size() == 0) {
+            return std::nullopt;
+        }
+        return rows_[rows_.size() - 1];
     }
 
 protected:
-    int idOf(const entity::SimulationConfig& e) const override { return e.id; }
+    int idOf(const entity::SimulationConfig& e) const { return e.id; }
+    void assignId(entity::SimulationConfig& e, int id) const { e.id = id; }
 
-private:
-    static int readInt(const Row& row, const std::string& key, int defaultValue) {
-        Row::const_iterator it = row.find(key);
-        if (it == row.end()) return defaultValue;
-        int value = defaultValue;
-        common::parseInt(it->second, value);
-        return value;
+    // 实体 → 12 列
+    Columns toRow(const entity::SimulationConfig& e) const {
+        Columns cols;
+        cols.push_back(std::make_pair(std::string("window_count"), std::to_string(e.windowCount)));
+        cols.push_back(std::make_pair(std::string("special_window_count"), std::to_string(e.specialWindowCount)));
+        cols.push_back(std::make_pair(std::string("open_minute"), std::to_string(e.openMinute)));
+        cols.push_back(std::make_pair(std::string("close_minute"), std::to_string(e.closeMinute)));
+        cols.push_back(std::make_pair(std::string("general_min"), std::to_string(e.limits.generalMin)));
+        cols.push_back(std::make_pair(std::string("general_max"), std::to_string(e.limits.generalMax)));
+        cols.push_back(std::make_pair(std::string("special_min"), std::to_string(e.limits.specialMin)));
+        cols.push_back(std::make_pair(std::string("special_max"), std::to_string(e.limits.specialMax)));
+        cols.push_back(std::make_pair(std::string("general_arrival_mean"), std::to_string(e.generalArrivalMean)));
+        cols.push_back(std::make_pair(std::string("special_arrival_mean"), std::to_string(e.specialArrivalMean)));
+        cols.push_back(std::make_pair(std::string("seed"), std::to_string(e.seed)));
+        cols.push_back(std::make_pair(std::string("serve_until_empty"), e.serveUntilEmpty ? "1" : "0"));
+        return cols;
     }
 
-    static double readDouble(const Row& row, const std::string& key, double defaultValue) {
-        Row::const_iterator it = row.find(key);
-        if (it == row.end()) return defaultValue;
-        double value = defaultValue;
-        common::parseDouble(it->second, value);
-        return value;
+    // 一行 → 实体
+    entity::SimulationConfig fromRow(const Row& r) const {
+        entity::SimulationConfig e;
+        e.id = getI(r, "id");
+        e.windowCount = getI(r, "window_count");
+        e.specialWindowCount = getI(r, "special_window_count");
+        e.openMinute = getI(r, "open_minute");
+        e.closeMinute = getI(r, "close_minute");
+        e.limits.generalMin = getI(r, "general_min");
+        e.limits.generalMax = getI(r, "general_max");
+        e.limits.specialMin = getI(r, "special_min");
+        e.limits.specialMax = getI(r, "special_max");
+        e.generalArrivalMean = getD(r, "general_arrival_mean");
+        e.specialArrivalMean = getD(r, "special_arrival_mean");
+        e.seed = (unsigned int)getL(r, "seed");
+        e.serveUntilEmpty = getB(r, "serve_until_empty");
+        return e;
     }
 };
 
-} // namespace neu::bank::dao
+} // dao
+} // bank
+} // neu

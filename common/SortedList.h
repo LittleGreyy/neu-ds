@@ -1,85 +1,169 @@
 #pragma once
-// 甲 · S1 输入与配置域 / common 横切
-// 手写有序链表（模板）：按 Less 升序、稳定插入，用于事件表与 Top-N 排行。
-// 数据结构课设核心：链式存储，不使用 std::list / std::sort。
-#include <cstddef>
-#include <functional>
+// =============================================================================
+// common/SortedList.h
+// 手写有序链表（模板类）—— 数据结构课设要求：不许用 std::list / std::sort
+// -----------------------------------------------------------------------------
+// 【这个类是干什么的】
+//   一条始终按从小到大排好序的单链表。每次 insert 时找到正确位置插进去，
+//   所以任何时候从头到尾走一遍，拿到的都是有序的。
+//   本项目用它装「事件表」（到达事件按时间排序）和「批次客户」（按到达时间排序）。
+//
+// 【为什么不用数组 + 排序】
+//   课设要考链表。而且链表插入不用挪动后面的元素，插一个元素只改两个指针。
+//
+// 【稳定插入是什么意思】
+//   两个元素「一样大」时，先插入的排在前面，后插入的排在后面。
+//   本项目里同 1 分钟到达的两个客户，就靠这个保证先到先服务。
+//
+// 【大一版说明】
+//   · 只支持一种比较方式：元素类型必须能写 a < b（也就是要有 operator<）。
+//     原版用第二个模板参数 Less = std::less<T> 传比较器，这里去掉，
+//     少一层模板，读起来简单。
+//   · 删掉了 forEach（要传函数，属于模板高阶用法），
+//     改成公开 head() 返回头指针，调用方自己用 while 循环遍历。
+//   · 二级指针 Node** 是插入的核心技巧，注释里已逐步写清。
+// =============================================================================
 
-namespace neu::bank::common {
+#include <cstddef>   // NULL
 
-template <typename T, typename Less = std::less<T>>
+namespace neu {
+namespace bank {
+namespace common {
+
+template <typename T>
 class SortedList {
 public:
     struct Node {
         T value;
-        Node* next = nullptr;
-        explicit Node(const T& v) : value(v) {}
+        Node* next;
+
+        Node(const T& v) {
+            value = v;
+            next = NULL;
+        }
     };
 
-    SortedList() = default;
-    SortedList(const SortedList&) = delete;
-    SortedList& operator=(const SortedList&) = delete;
-    ~SortedList() { clear(); }
-
-    // 稳定插入：相等元素保持先来后到（新元素插在相等段之后）
-    void insert(const T& value) {
-        Node* n = new Node(value);
-        Node** cur = &head_;
-        while (*cur && !less_(value, (*cur)->value)) {
-            cur = &(*cur)->next;
-        }
-        n->next = *cur;
-        *cur = n;
-        ++size_;
+    SortedList() {
+        head_ = NULL;
+        count_ = 0;
     }
 
-    bool empty() const { return head_ == nullptr; }
-    std::size_t size() const { return size_; }
-    const T& front() const { return head_->value; }
+    ~SortedList() {
+        clear();
+    }
 
+    // 禁止拷贝：两个对象指向同一串节点，析构时会重复 delete
+    SortedList(const SortedList&) = delete;
+    SortedList& operator=(const SortedList&) = delete;
+
+    // -------------------------------------------------------------------------
+    // 插入一个元素，插到「第一个比它大的元素」前面。
+    //
+    // 用二级指针 Node** cur 的理由（这是链表最漂亮的一招）：
+    //   cur 指向的是「某个指针变量本身」，一开始是 &head_，
+    //   往后走就变成 &(前一个节点的 next)。
+    //   这样「插在头部」和「插在中间」用的是同一句代码：
+    //       node->next = *cur;   *cur = node;
+    //   如果不用二级指针，插头部就得单独写一个 if 分支。
+    //
+    // 循环条件 !(value < (*cur)->value) 的意思是「还没到该插的位置」：
+    //   · 当前元素比 value 小或相等 → 继续往后走；
+    //   · 遇到第一个比 value 大的元素 → 停，插在它前面。
+    //   注意相等时也往后走，所以相等的元素会排在后面 —— 这就是「稳定」。
+    // -------------------------------------------------------------------------
+    void insert(const T& value) {
+        Node* node = new Node(value);
+
+        Node** cur = &head_;
+        while (*cur != NULL && !(value < (*cur)->value)) {
+            cur = &((*cur)->next);
+        }
+        node->next = *cur;
+        *cur = node;
+
+        count_ = count_ + 1;
+    }
+
+    bool empty() const {
+        return head_ == NULL;
+    }
+
+    int size() const {
+        return count_;
+    }
+
+    // 最小值（链表有序，头节点就是最小值）。调用前要保证非空。
+    const T& front() const {
+        return head_->value;
+    }
+
+    // 删掉最小值
     void popFront() {
-        if (!head_) return;
+        if (head_ == NULL) return;
         Node* old = head_;
         head_ = head_->next;
         delete old;
-        --size_;
+        count_ = count_ - 1;
     }
 
-    // 只保留前 n 个（Top-N 剪枝）
-    // 注意 n 比链表长度大时什么都不用删，n 等于 0 就是清空
-    void truncate(std::size_t n) {
-        if (n == 0) { clear(); return; }
-        if (n >= size_) return;
+    // -------------------------------------------------------------------------
+    // 只保留前 n 个元素，后面的全删掉（Top-N 排行用）。
+    // 用法：先把所有元素插进来，再 truncate(10)，就只剩前 10 个。
+    // -------------------------------------------------------------------------
+    void truncate(int n) {
+        if (n < 0) n = 0;
 
-        // p 走到第 n 个结点
+        // 第一步：从第 n 个位置往后，把节点全部 delete
         Node* p = head_;
-        for (std::size_t i = 1; i < n; ++i) p = p->next;
-
-        // 第 n+1 个结点开始全部删掉
-        Node* rest = p->next;
-        p->next = nullptr;
-        while (rest) {
-            Node* old = rest;
-            rest = rest->next;
+        int i = 0;
+        while (p != NULL && i < n) {
+            p = p->next;
+            i = i + 1;
+        }
+        while (p != NULL) {
+            Node* old = p;
+            p = p->next;
             delete old;
-            --size_;
+            count_ = count_ - 1;
+        }
+
+        // 第二步：把第 n 个节点的 next 置空，链表才算真正截断
+        if (n == 0) {
+            head_ = NULL;
+        } else {
+            Node* last = head_;
+            int k = 1;
+            while (last != NULL && k < n) {
+                last = last->next;
+                k = k + 1;
+            }
+            if (last != NULL) {
+                last->next = NULL;
+            }
         }
     }
 
-    template <typename Fn>
-    void forEach(Fn fn) const {
-        for (Node* p = head_; p; p = p->next) fn(p->value);
-    }
-
-    void clear() { while (head_) popFront(); }
-
+    // 头指针。给调用方遍历用：
+    //   Node* p = list.head();
+    //   while (p != NULL) { 用 p->value; p = p->next; }
     Node* head() { return head_; }
     const Node* head() const { return head_; }
 
+    // 清空
+    void clear() {
+        while (head_ != NULL) {
+            Node* old = head_;
+            head_ = head_->next;
+            delete old;
+        }
+        count_ = 0;
+    }
+
 private:
-    Node* head_ = nullptr;
-    std::size_t size_ = 0;
-    Less less_{};
+    Node* head_;   // 头节点（最小值）
+    int count_;    // 元素个数
 };
 
-} // namespace neu::bank::common
+} // common
+} // bank
+} // neu

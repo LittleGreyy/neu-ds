@@ -1,21 +1,33 @@
-﻿# bank-sim 输入示例（FileInputStrategy 读取）
-# 格式：arrive_time,type,duration
-# type: general / g / 0 = 一般业务；special / s / 1 / 2 = 特殊业务
-# arrive_time 为相对营业开始的分钟数，duration 为预计办理时长（分钟）
-# 非法行（缺字段、负数、超 5 / 15 分钟上限）在解析时会被告警或截断
-0,general,3
-2,general,5
-4,special,12
-7,general,2
-9,general,4
-11,special,9
-15,general,5
-18,special,15
-22,general,1
-25,general,3
-30,special,7
-34,general,4
-40,general,2
-45,special,11
-52,general,5
-60,general,3
+# 到达分钟,类型,办理时长
+# 类型写 general/special（也认 g/s/0/1/2）
+# 第三列可以不写，仿真时会按指数分布自己抽
+482,general,4
+485,special,9
+487,general
+490,general,3
+493,special,12
+497,general,5
+502,general,2
+505,special,7
+508,general
+512,general,4
+515,special,10
+520,general,3
+524,general,5
+528,special,8
+533,general,2
+537,general,4
+541,special,11
+546,general,3
+550,general,5
+555,special,6
+560,general,2
+565,general,4
+570,special,9
+575,general,3
+580,general,5
+585,special,7
+590,general,2
+595,general,4
+600,special,10
+605,general,3

@@ -1,11 +1,24 @@
 #pragma once
-// 实体层 · 乙（对应表 queue_sample，队长积分用）
-namespace neu::bank::entity {
+// =============================================================================
+// entity/QueueSample.h —— 实体层 · 某一分钟的队长采样（对应表 queue_sample）
+// -----------------------------------------------------------------------------
+// 仿真每过一分钟就记一次「两个队列各有几个人」。
+// 这些点连起来就是排队长度曲线；把它们按时间累加（面积）再除以总时长，
+// 就是「平均排队人数」，也就是利特尔法则里的 L。
+// =============================================================================
+
+namespace neu {
+namespace bank {
+namespace entity {
+
 struct QueueSample {
     int id = 0;
     int runId = 0;
-    int time = 0;
-    int generalSize = 0;
-    int specialSize = 0;
+    int time = 0;            // 第几分钟
+    int generalSize = 0;     // 那一刻普通队列排了几个人
+    int specialSize = 0;     // 那一刻特殊队列排了几个人
 };
-} // namespace neu::bank::entity
+
+} // entity
+} // bank
+} // neu

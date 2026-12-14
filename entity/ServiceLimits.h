@@ -1,17 +1,38 @@
 #pragma once
-// 实体层 · 甲 · S1 输入与配置域（内嵌于 SimulationConfig）
+// =============================================================================
+// entity/ServiceLimits.h —— 实体层 · 办理时长上下限
+// -----------------------------------------------------------------------------
+// 课题要求：一般业务不超过 5 分钟，特殊业务不超过 15 分钟。
+// 这个结构体就是把这四条边界集中放好，仿真里随机抽时长时夹一下：
+//   抽出来 3 分钟，一般业务范围 1~5，合法，就用 3；
+//   抽出来 40 分钟，超过 15，就夹成 15。
+// 它被嵌在 SimulationConfig 里，不单独建表，所以没有 id。
+// =============================================================================
+
 #include "entity/Enums.h"
 
-namespace neu::bank::entity {
+namespace neu {
+namespace bank {
+namespace entity {
 
 struct ServiceLimits {
-    int generalMin = 1;
-    int generalMax = 5;      // 课题要求：一般业务 ≤ 5 分钟
-    int specialMin = 1;
-    int specialMax = 15;     // 课题要求：特殊业务 ≤ 15 分钟
+    int generalMin = 1;     // 一般业务最短办理分钟数
+    int generalMax = 5;     // 一般业务最长（课题要求 ≤ 5）
+    int specialMin = 1;     // 特殊业务最短
+    int specialMax = 15;    // 特殊业务最长（课题要求 ≤ 15）
 
-    int maxFor(ServiceType t) const { return t == ServiceType::Special ? specialMax : generalMax; }
-    int minFor(ServiceType t) const { return t == ServiceType::Special ? specialMin : generalMin; }
+    // 按业务类型取上限 / 下限，省得调用方自己写 if
+    int maxFor(ServiceType t) const {
+        if (t == ServiceType::Special) return specialMax;
+        return generalMax;
+    }
+
+    int minFor(ServiceType t) const {
+        if (t == ServiceType::Special) return specialMin;
+        return generalMin;
+    }
 };
 
-} // namespace neu::bank::entity
+} // entity
+} // bank
+} // neu

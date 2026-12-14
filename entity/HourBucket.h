@@ -1,12 +1,35 @@
 #pragma once
-// 实体层 · 丙（对应表 hour_bucket，分时聚合）
-namespace neu::bank::entity {
+// =============================================================================
+// entity/HourBucket.h —— 实体层 · 按小时分桶的来客数（对应表 hour_bucket）
+// -----------------------------------------------------------------------------
+// 把 09:00~10:00 的来客算作 9 点这一桶，10:00~11:00 算 10 点…… 
+// 一张表就能回答「哪个钟点人最多」。
+//
+// hour 存的是「小时序号」，不是绝对钟点：
+//   如果 08:30 开门，那 08:30~09:30 这一段算 hour = 0，09:30~10:30 算 hour = 1。
+//   画图时横轴写「第 0 小时 / 08:30 起第 1 小时」都可以，比直接写 8、9 更稳。
+//
+// total() 是算出来的（一般 + 特殊），不进数据库：
+//   存两份真相（存 total 和一列 total = a + b）早晚会出现「加起来对不上」。
+// =============================================================================
+
+namespace neu {
+namespace bank {
+namespace entity {
+
 struct HourBucket {
     int id = 0;
     int runId = 0;
-    int hour = 0;
-    int generalCount = 0;
-    int specialCount = 0;
-    int total() const { return generalCount + specialCount; }
+    int hour = 0;              // 第几个小时（从 0 开始数）
+    int generalCount = 0;      // 这一小时来的普通客户数
+    int specialCount = 0;      // 这一小时来的特殊客户数
+
+    // 这一小时一共来了多少人
+    int total() const {
+        return generalCount + specialCount;
+    }
 };
-} // namespace neu::bank::entity
+
+} // entity
+} // bank
+} // neu

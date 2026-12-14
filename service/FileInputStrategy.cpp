@@ -1,123 +1,112 @@
 #include "service/FileInputStrategy.h"
 
+#include <cstdlib>   // atoi
 #include <fstream>
 #include <iostream>
-#include <string>
-#include <vector>
 
-#include "common/TextUtil.h"
+namespace neu {
+namespace bank {
+namespace service {
 
-namespace neu::bank::service {
-
-namespace {
-
-// 把一行 CSV 按逗号拆开，每个字段去掉首尾空格
-std::vector<std::string> splitLine(const std::string& line) {
+// -----------------------------------------------------------------------------
+// 把一行按逗号切开，返回每一段
+// 例："3,general,4" → ["3", "general", "4"]
+// 不用 stringstream，手写 find + substr，最好懂。
+// -----------------------------------------------------------------------------
+static std::vector<std::string> splitByComma(const std::string& line) {
     std::vector<std::string> parts;
-    std::string item;
-    for (std::size_t i = 0; i < line.size(); ++i) {
-        if (line[i] == ',') {
-            parts.push_back(common::trim(item));
-            item.clear();
+    std::string current;
+
+    for (int i = 0; i < (int)line.size(); i++) {
+        char c = line[i];
+        if (c == ',') {
+            parts.push_back(current);
+            current = "";
         } else {
-            item += line[i];
+            current += c;
         }
     }
-    parts.push_back(common::trim(item));
+    parts.push_back(current);   // 最后一段
     return parts;
 }
 
-// 去掉文件开头的 UTF-8 BOM（Excel 另存的 CSV 经常带这个看不见的字符）
-std::string removeBom(const std::string& line) {
-    if (line.size() >= 3
-            && static_cast<unsigned char>(line[0]) == 0xEF
-            && static_cast<unsigned char>(line[1]) == 0xBB
-            && static_cast<unsigned char>(line[2]) == 0xBF) {
-        return line.substr(3);
-    }
-    return line;
+FileInputStrategy::FileInputStrategy(const std::string& path) {
+    path_ = path;
 }
-
-} // namespace
-
-FileInputStrategy::FileInputStrategy(std::string path) : path_(path) {}
 
 std::string FileInputStrategy::describe() const {
-    return "文件输入(" + path_ + ")";
+    return "文件：" + path_;
 }
 
+// -----------------------------------------------------------------------------
+// 逐行读，每行解析成一条 InputRecord。
+// 解析不了的行跳过，并在 stderr 提醒一句 —— 不因为一行脏数据就全盘失败。
+// -----------------------------------------------------------------------------
 std::vector<entity::InputRecord> FileInputStrategy::prepare(
         const entity::SimulationConfig& cfg) {
     std::vector<entity::InputRecord> out;
-    std::ifstream in(path_);
+
+    std::ifstream in(path_.c_str());
     if (!in.is_open()) {
-        std::cout << "[文件输入] 打不开 " << path_ << "，本次没有读到记录。\n";
+        std::cerr << "[警告] 打不开输入文件：" << path_ << "，本次没有来客。\n";
         return out;
     }
 
     std::string line;
-    int lineNo = 0;
-    int skipped = 0;
     while (std::getline(in, line)) {
-        ++lineNo;
-        if (lineNo == 1) line = removeBom(line);
-        line = common::trim(line);
-        if (line.empty() || line[0] == '#') continue;      // 空行、注释行
+        // 去掉 Windows 换行留下的 \r
+        if (line.size() > 0 && line[line.size() - 1] == '\r') {
+            line.erase(line.size() - 1);
+        }
+        if (line.size() == 0) continue;
+        if (line[0] == '#') continue;
 
-        std::vector<std::string> parts = splitLine(line);
-        if (parts.size() < 2) {
-            std::cout << "[文件输入] 第 " << lineNo << " 行字段不够，已跳过。\n";
-            ++skipped;
-            continue;
-        }
+        std::vector<std::string> parts = splitByComma(line);
 
-        int arriveTime = 0;
-        if (!common::parseInt(parts[0], arriveTime)) {
-            std::cout << "[文件输入] 第 " << lineNo << " 行到达时间不是数字，已跳过。\n";
-            ++skipped;
-            continue;
-        }
-        if (arriveTime < cfg.openMinute || arriveTime > cfg.closeMinute) {
-            std::cout << "[文件输入] 第 " << lineNo << " 行到达时间 " << arriveTime
-                      << " 不在营业时间 " << cfg.openMinute << " ~ " << cfg.closeMinute
-                      << " 内，已跳过。\n";
-            ++skipped;
-            continue;
-        }
+        // 第一行可能是表头，数字解析失败就跳过
+        int arrive = atoi(parts[0].c_str());
+
+        // 表头 "arrive,type,duration" 的第一列不是数字，atoi 得到 0，
+        // 会和一个真的「0 分钟到达」混淆，所以再检查首字符是不是数字
+        if (parts[0].size() == 0) continue;
+        char first = parts[0][0];
+        if (!(first >= '0' && first <= '9')) continue;
 
         entity::InputRecord rec;
-        rec.id = static_cast<int>(out.size()) + 1;
-        rec.arriveTime = arriveTime;
-        rec.type = entity::InputRecord::parseServiceType(parts[1]);
+        rec.arriveTime = arrive;
 
-        int low = cfg.limits.minFor(rec.type);
-        int high = cfg.limits.maxFor(rec.type);
-        int duration = 0;
-        if (parts.size() >= 3 && !parts[2].empty() && common::parseInt(parts[2], duration)) {
-            rec.hasDuration = true;
-            if (duration < low) {
-                std::cout << "[文件输入] 第 " << lineNo << " 行时长 " << duration
-                          << " 小于下限，按 " << low << " 分钟计算。\n";
-                duration = low;
-            } else if (duration > high) {
-                std::cout << "[文件输入] 第 " << lineNo << " 行时长 " << duration
-                          << " 超过上限，按 " << high << " 分钟计算。\n";
-                duration = high;
-            }
+        if (parts.size() >= 2) {
+            rec.type = entity::InputRecord::parseServiceType(parts[1]);
         } else {
-            // 没写时长：先用这类业务的平均时长代替，hasDuration 保留 false 让后面知道是估的
-            duration = (low + high) / 2;
-            if (duration < 1) duration = 1;
+            rec.type = entity::ServiceType::General;
+        }
+
+        if (parts.size() >= 3 && parts[2].size() > 0) {
+            rec.duration = atoi(parts[2].c_str());
+            rec.hasDuration = true;
+        } else {
+            rec.duration = 0;
             rec.hasDuration = false;
         }
-        rec.duration = duration;
+
         out.push_back(rec);
     }
 
-    std::cout << "[文件输入] " << path_ << " 读入 " << static_cast<int>(out.size()) << " 条记录";
-    if (skipped > 0) std::cout << "，跳过 " << skipped << " 行";
-    std::cout << "。\n";
+    // 如果文件里已经写了超范围的时长，这里夹一下，别让单行脏数据破坏仿真
+    for (int i = 0; i < (int)out.size(); i++) {
+        if (out[i].hasDuration) {
+            int lo = cfg.limits.minFor(out[i].type);
+            int hi = cfg.limits.maxFor(out[i].type);
+            if (out[i].duration < lo) out[i].duration = lo;
+            if (out[i].duration > hi) out[i].duration = hi;
+        }
+        out[i].id = i + 1;
+        out[i].runId = 0;
+    }
+
     return out;
 }
 
-} // namespace neu::bank::service
+} // service
+} // bank
+} // neu

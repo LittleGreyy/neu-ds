@@ -1,12 +1,15 @@
-.idea/
-cmake-build-*/
+# 编译产物
 build/
-out/
+build-cmake/
+*.exe
 *.o
 *.obj
-*.exe
-*.out
-*.lib
-*.dll
-Thumbs.db
-.DS_Store
+*.a
+
+# IDE 配置
+.vscode/
+.idea/
+*.swp
+
+# 程序运行时生成的文件
+data/sim_config_out.txt

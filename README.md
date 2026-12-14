@@ -1,84 +1,218 @@
-# neu-ds · 银行客户业务模拟系统（数据结构课程设计）
+# 银行排队仿真（大一版）
 
-C++17 实现的银行排队 / 业务窗口模拟，按 **实体层 → 操作实体层(DAO) → 业务层(Service) → 前端层(View)** 四层架构组织，**每一层对应一个文件夹**；持续存储使用 **MySQL 8.0**（库 `bank_sim`，用 DataGrip 管理）。
+这是 `E:\dscowork\neu-ds` 的**同架构重写版**：四层结构、类名、命名空间、接口签名、Dao 分层、模板容器全部照原样保留，只把代码换成"刚学完 C 语言 / C++ 基础语法"就能看懂、能自己默写出来的写法。
 
-类图、供需关系与三人分工见 [`docs/`](docs/)，本工程目录结构完全按该设计落地。
+原工程一个文件都没动，仍然是 `E:\dscowork\neu-ds`。
 
-## 目录结构（层 = 文件夹）
+---
 
-```
-neu-ds/
-├── entity/     实体层   14 个实体 + 枚举，与 12 张表 1:1，只有字段与纯值计算
-├── dao/        操作实体层 泛型 BaseDao/BaseDaoImpl + DBUtil(MySQL) + 12 个具体 Dao
-├── service/    业务层   10 个 Service，按功能切片分给甲/乙/丙
-├── view/       前端层   【冻结】本次不分工、不实现，仅保留类名清单
-├── common/     横切     手写 SortedList / LinkedQueue / Random / Clock（课设核心）
-├── sql/        MySQL 建库建表脚本 schema.sql
-├── docs/       类图 3 张 + 分工方案 md + C++ 落地映射说明
-├── tests/      分层与数据结构自检 test_layers.cpp
-├── main.cpp    装配入口（非四层，仅冒烟演示）
-├── CMakeLists.txt / Makefile
+## 一、怎么编译
+
+三种方式随便挑一种，Windows 上推荐第一种。
+
+**1. 双击 `build.bat`**（最省事，已经配好 MinGW 路径）
+
+```bat
+build.bat
 ```
 
-依赖方向单向、可编译性即约束：
-
-```
-view(冻结) ──▶ service ──▶ dao ──▶ entity ──▶ MySQL(bank_sim)
-                  └────────┴────────┴──────▶ common（横切，可被各层使用）
-```
-
-C++ 中用命名空间固化层边界：`neu::bank::entity` / `::dao` / `::service` / `::view` / `::common`。
-
-## 技术栈与落地方式
-
-- **语言/标准**：C++17（CMake 3.20+），头文件名与设计类图类名一一对应。
-- **数据库**：MySQL 8.0，先用 `sql/schema.sql` 在 DataGrip 里建库 `bank_sim`；`dao/DBUtil` 封装 `mysql.h` / `libmysql`。
-- **双后端（重要）**：CMake 选项 `NEU_DS_USE_MYSQL` 默认 **OFF**，DAO 走内存后端，课设演示**无需启动数据库**即可编译运行；置 **ON** 时自动查找本机 `C:/Program Files/MySQL/MySQL Server 8.0` 的头与 `libmysql.lib`，走真实 SQL。两种后端接口完全一致，切换不改实体层与 Service 层。
-- **数据结构（课设核心）**：`common/SortedList.h` 是手写有序链表（稳定插入，支撑事件表 / Top-N），`common/LinkedQueue.h` 是手写链式队列（叫号与派号回收），均不依赖 STL 容器，为模板类。
-
-## 构建与运行
-
-CLion：直接 Open 本目录，`CMakeLists.txt` 自动识别，运行目标 `neu_ds` 或 `test_layers`。
-
-命令行：
+**2. 手敲一行 g++**（在项目根目录下）
 
 ```bash
-cmake -S . -B build
-cmake --build build
-./build/bin/neu_ds
-ctest --test-dir build --output-on-failure
+g++ -std=c++17 -Wall -Wextra -g -I. main.cpp ^
+    common/Random.cpp common/Clock.cpp dao/DBUtil.cpp ^
+    service/ConfigService.cpp service/RandomInputStrategy.cpp ^
+    service/FileInputStrategy.cpp service/ManualInputStrategy.cpp ^
+    service/BankService.cpp service/SimulationRunService.cpp ^
+    service/StatisticsService.cpp service/HistoryService.cpp ^
+    service/SensitivityService.cpp ^
+    -o build/neu_ds.exe
 ```
 
-或不用 CMake：
+**3. CMake**
 
 ```bash
-make run     # 编译并运行
-make test    # 编译并运行自检
+cmake -S . -B build-cmake
+cmake --build build-cmake
 ```
 
-启用真实 MySQL：
+跑起来（Windows 控制台先 `chcp 65001`，否则中文是乱码）：
 
 ```bash
-cmake -S . -B build -DNEU_DS_USE_MYSQL=ON
+chcp 65001
+build\neu_ds.exe
 ```
 
-## 三人分工（按功能切片，每人在三层都有自己的类）
+---
 
-- **甲 · S1 输入与配置域**（数据接入 / 参数管理类）：`SimulationConfig` / `ServiceLimits` / `InputRecord`、`ConfigDao` / `InputRecordDao`、`ConfigService` 与三种输入策略、`Clock` / `SortedList<T>`。
-- **乙 · S2 仿真与派号域**（核心算法 / 事务处理类）：`Customer` / `Event` / `Window` / `SimulationResult` 等、5 个 Dao、`BankService` / `SimulationRunService`、`LinkedQueue<T>` / `Random`。
-- **丙 · S3 统计与数据服务域**（分析查询 / 持久化服务类）：5 个报表侧实体、5 个业务侧 Dao + 公共 `BaseDao` / `BaseDaoImpl` / `DBUtil`、`StatisticsService` / `HistoryService` / `SensitivityService`。
+## 二、目录结构（和原工程一一对应）
 
-`view/` 冻结不分工；参考项目里的 AI API 接口未纳入任何一层。
+```
+neu-ds-freshman/
+├── entity/          实体层：只有数据，没有逻辑
+│   ├── Enums.h           业务类型 / 客户状态 / 事件种类 / 窗口类型
+│   ├── ServiceLimits.h   各种枚举转换和上限常量
+│   ├── SimulationConfig.h 仿真参数
+│   ├── InputRecord.h     一条来客记录（输入）
+│   ├── Customer.h        一位客户（仿真中）
+│   ├── Window.h          一个窗口（仿真中）
+│   ├── WindowSnapshot.h  窗口的某一刻快照（输出）
+│   ├── QueueSample.h     某一刻的队列长度（输出）
+│   ├── Event.h           事件日志 + EventLess 比较器
+│   ├── SimulationResult.h 一次仿真的全部原始数据
+│   ├── TypeStat.h        按业务类型的统计（三行：一般 / 特殊 / 总体）
+│   ├── HourBucket.h      按小时的客流桶
+│   ├── SimulationReport.h 报表（统计层算出来的成品）
+│   ├── SensitivityRow.h  敏感性分析的一行
+│   └── HistoryCorrection.h 人工修正的审计流水
+├── common/          横切：谁都能用的基础设施
+│   ├── LinkedQueue.h     手写链式队列（模板）
+│   ├── SortedList.h      手写有序链表（模板）
+│   ├── Random.h/.cpp     xorshift64* 伪随机数
+│   └── Clock.h/.cpp      分钟数 ↔ "08:30" 互转
+├── dao/             数据访问层
+│   ├── DBUtil.h/.cpp     连接 / 执行 / 查询 / SQL 日志
+│   ├── BaseDao.h         抽象基类（5 个纯虚函数）
+│   ├── BaseDaoImpl.h     通用实现（增删改查都能复用）
+│   └── 12 个具体 Dao      每张表一个
+├── service/         业务层
+│   ├── SimTuning.h       所有魔法数字集中放这儿
+│   ├── InputSourceService.h  输入来源抽象类
+│   ├── RandomInputStrategy  随机生成来客
+│   ├── FileInputStrategy    CSV 读来客
+│   ├── ManualInputStrategy  手敲来客
+│   ├── ConfigService       读配置 / 存配置 / 校验
+│   ├── BankService         核心仿真（逐分钟推进）
+│   ├── SimulationRunService 仿真 + 落库一条龙
+│   ├── StatisticsService   算报表 + 利特尔法则校验
+│   ├── HistoryService      历史查询 + 人工修正
+│   └── SensitivityService  改窗口数重跑，看指标怎么变
+├── sql/schema.sql   12 张表的建表语句（原样搬过来）
+├── data/            配置文件与样例 CSV
+├── tests/           两个自检程序
+├── docs/            原来那几张设计图和说明（原样搬过来）
+├── main.cpp         演示程序：7 步跑完全流程
+├── CMakeLists.txt
+├── Makefile
+└── build.bat
+```
 
-## 实现状态
+依赖方向是单向的，不许反过来 include：
 
-| 部分 | 状态 |
-|---|---|
-| `common/` 两个容器 + Random + Clock | 完整实现，可直接用于课设验收 |
-| `entity/` 全部实体字段与纯值方法 | 完整定义 |
-| `dao/` 泛型 CRUD + DBUtil 双后端 | 完整骨架（内存后端可用，MySQL 分支接口齐备） |
-| `sql/schema.sql` 12 张表 | 可直接执行 |
-| `service/` 仿真主循环与统计口径 | 可运行骨架，标注 `TODO(甲/乙/丙)` 处由对应成员补全 |
-| `view/` | 冻结 |
+```
+main ─▶ service ─▶ dao ─▶ entity
+          └────────┴───────▶ common
+```
 
-> 本工程是「按设计类图重写后的分层骨架」，用于三人按切片并行补全；原 MVC 版完整实现保留在 Git 历史（`41b95c2`）中，可随时回溯。
+---
+
+## 三、数据库：没删，12 张表全在
+
+`sql/schema.sql` 是原封不动搬过来的，12 张表一张不少：
+
+`simulation_config`、`input_record`、`customer`、`event`、`window`、`queue_sample`、
+`simulation_result`、`simulation_report`、`type_stat`、`hour_bucket`、`sensitivity_row`、`history_correction`
+
+开关也保留了，和原工程完全一样：
+
+```bash
+# 默认：内存后端，不用装 MySQL 也能跑
+cmake -S . -B build-cmake
+
+# 打开真 MySQL（需要先装 MySQL 8.0 + 建库）
+cmake -S . -B build-cmake -DNEU_DS_USE_MYSQL=ON
+cmake --build build-cmake
+```
+
+`dao/DBUtil.cpp` 里 `#ifdef NEU_DS_USE_MYSQL` 那一段的调用顺序和原版一致：
+`mysql_init` → `mysql_real_connect` → `SET NAMES utf8mb4` → `mysql_query` →
+`mysql_store_result` → `mysql_fetch_fields` / `mysql_fetch_row` → `mysql_insert_id`。
+没开宏的时候 `execute()` 返回 true、`query()` 返回空表，程序照样往下跑。
+
+**一处小改动**：原工程 12 个 Dao 里只有 5 个写了 `toRow / fromRow`（Report、TypeStat、HourBucket、
+SensitivityRow、HistoryCorrection），其余 7 个表在 MySQL 下其实是写不进数据的。这次把 12 张表的
+映射全部补齐了，数据库才真的能用。接口一个没改，只是把空着的实现填上。
+
+---
+
+## 四、和原工程比，差在哪
+
+| 项目 | 原工程 | 这一版 |
+|---|---|---|
+| 语言标准 | C++17，用了不少新特性 | 编译还是 `-std=c++17`，但只是为了 `std::optional`；代码本身是 C 风格的 C++ |
+| lambda / 回调 | `forEach`、`removeIf` 收函数对象 | 全部删掉，改成自己写 `for` 循环 |
+| `auto` / range-for | 有 | 一个都没有 |
+| 智能指针 | — | 没有，全是栈对象和裸指针 |
+| `std::sort` | 有 | 没有，手写插入排序 |
+| `static_cast` | 有 | 没有，用 `(int)x` 这种老式转换 |
+| 成员初始化列表 | 有 | 没有，构造函数里一句一句赋值 |
+| 匿名 namespace | 有 | 没有，文件内辅助函数用 `static` |
+| 嵌套 namespace | `namespace neu::bank` | 逐层写 `namespace neu { namespace bank {` |
+| 容器 | `std::vector` + 各种算法 | `std::vector` 只当数组用，队列和有序表全手写 |
+| 魔法数字 | 散落在 cpp 里 | 集中到 `service/SimTuning.h`，每个都有注释说明来历 |
+| 注释 | 少量 | 每个类、每个函数、每段关键逻辑都有中文注释 |
+
+**保持不变**：四层结构、全部类名与文件名、命名空间层级、每个 public 方法的签名、
+`BaseDao<T,ID>` 的 5 个纯虚函数、`BaseDaoImpl` 的 protected 钩子、12 个 Dao 的类名、
+`BankService(cfg)` / `loadRecords()` / `run()`、`SimulationRunService::runAndPersist()`、
+`StatisticsService` 两个 `buildReport` 重载和 `checkLittleLaw`、
+`HistoryService` 的 10 个方法、`SensitivityService::kDefaultSampleSize`、MySQL 开关与建表脚本。
+
+唯一"看起来少了"的：`SortedList` 去掉了 `Less` 模板参数和 `forEach/removeIf`，改成要求元素支持
+`operator<`（给 `Event` 和 `InputRecord` 各加了一个）。这是为了不用 lambda，排序规则仍然一样。
+
+---
+
+## 五、跑出来是什么样
+
+```
+========== 银行排队仿真（大一版） ==========
+
+[0] 存储后端：内存（没开 NEU_DS_USE_MYSQL 或没装 MySQL）
+[1] 配置：窗口=4(特殊1) 营业=480~900 seed=20261209
+[2] 来客：271 人（随机生成（泊松到达））
+    事件 813 条，队列采样 439 个，窗口 4 个
+
+[3] 报表：
+  营业时间      : 08:00 ~ 15:19（观测 439 分钟）
+  到达 / 办结   : 271 人 / 271 人（未办 0 人）
+  平均等待      : 一般 0.0987124 分钟，特殊 7.34211 分钟，总体 1.11439 分钟
+  ...
+    利特尔法则校验：通过（L 与 λW 的误差在 15% 以内）
+
+[4] 仿真结果已落库，runId = 1
+[5] 历史查询与人工修正：... 审计流水 1 条
+[6] 敏感性分析（2~5 个窗口，每轮 200 人）：
+      窗口 2 个：平均等待 24.745 分钟 ...
+      窗口 5 个：平均等待 1.245 分钟 ...
+[7] 本次一共生成 SQL / 说明 25 条（内存后端，只记录不执行）
+```
+
+两个自检程序（`tests/`）：
+
+```bash
+build\test_layers.exe   # 测每一层的小零件：链表、队列、随机数、时间、实体、空报表
+build\test_sheng.exe    # 测业务算法：手算好的报表数字、Dao 读回、历史修正、敏感性
+```
+
+`test_sheng.exe` 里用的是能手算的小例子（3 个客户，等待 3 / 1 分钟，逗留 26/3 分钟），
+算错一位就对不上，适合答辩时现场演示。
+
+---
+
+## 六、想改参数的话
+
+改 `data/sim_config.txt` 就行，一行一个键：
+
+```ini
+windowCount        = 4      # 窗口总数
+specialWindowCount = 1      # 其中几个是特殊业务窗口
+openMinute         = 480    # 开门时间（480 = 08:00）
+closeMinute        = 900    # 关门时间（900 = 15:00）
+generalArrivalMean = 1.8    # 一般客户平均多久来一个（分钟）
+specialArrivalMean = 9      # 特殊客户平均多久来一个（分钟）
+seed               = 20261209  # 随机种子，同一个种子跑出来的结果完全一样
+serveUntilEmpty    = 1      # 关门后是否把剩下的客户办完
+generalMin/Max     = 1 / 5  # 一般业务办理时长的范围
+specialMin/Max     = 1 / 15 # 特殊业务办理时长的范围
+```

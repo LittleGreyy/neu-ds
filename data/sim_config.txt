@@ -1,0 +1,14 @@
+# 银行排队仿真配置
+# 格式：键 = 值，一行一项，# 开头是注释
+windowCount = 4
+specialWindowCount = 1
+openMinute = 480
+closeMinute = 900
+generalArrivalMean = 1.8
+specialArrivalMean = 9
+seed = 20261209
+serveUntilEmpty = 1
+generalMin = 1
+generalMax = 5
+specialMin = 1
+specialMax = 15

@@ -1,7 +1,0 @@
-# bank-sim 参数配置示例（ConfigService::load 读取，key=value）
-# 一般业务 ≤ 5 分钟、特殊业务 ≤ 15 分钟，营业 480 分钟（8 小时）
-windowCount=4
-specialWindowCount=1
-openMinute=0
-closeMinute=480
-seed=20261209

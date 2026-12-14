@@ -1,155 +1,175 @@
 #include "service/ConfigService.h"
 
+#include <cstdlib>   // atoi
 #include <fstream>
-#include <string>
+#include <iostream>
 
-#include "common/Clock.h"
-#include "common/TextUtil.h"
+namespace neu {
+namespace bank {
+namespace service {
 
-namespace neu::bank::service {
+// 去掉字符串两头的空格和 \r（Windows 换行会留下 \r）
+static std::string trim(const std::string& s) {
+    int begin = 0;
+    int end = (int)s.size() - 1;
 
-namespace {
-
-// 去掉 # 后面的注释，配置文件里就可以写说明了
-std::string stripComment(const std::string& line) {
-    std::string::size_type pos = line.find('#');
-    if (pos == std::string::npos) return line;
-    return line.substr(0, pos);
-}
-
-// 营业时间可能写成 480，也可能写成 "10:05"，统一换成分钟数，失败返回 -1
-int toMinute(const std::string& text) {
-    if (text.find(':') != std::string::npos) return common::Clock::parse(text);
-    int minute = -1;
-    if (common::parseInt(text, minute)) return minute;
-    return -1;
-}
-
-// 1 / true / yes / on 当成打开，0 / false / no / off 当成关闭
-bool toBool(const std::string& text, bool& result) {
-    std::string s = text;
-    for (std::size_t i = 0; i < s.size(); ++i) {
-        if (s[i] >= 'A' && s[i] <= 'Z') s[i] = static_cast<char>(s[i] - 'A' + 'a');
+    while (begin <= end) {
+        char c = s[begin];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            begin = begin + 1;
+        } else {
+            break;
+        }
     }
-    if (s == "1" || s == "true" || s == "yes" || s == "on") { result = true; return true; }
-    if (s == "0" || s == "false" || s == "no" || s == "off") { result = false; return true; }
-    return false;
-}
+    while (end >= begin) {
+        char c = s[end];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            end = end - 1;
+        } else {
+            break;
+        }
+    }
 
-} // namespace
+    if (begin > end) return "";
+    return s.substr(begin, end - begin + 1);
+}
 
 entity::SimulationConfig ConfigService::defaults() const {
-    return entity::SimulationConfig{};
-}
-
-entity::SimulationConfig ConfigService::load(const std::string& path) {
-    // 先整份用默认值，读到哪一项就覆盖哪一项，缺的项保留默认值
-    entity::SimulationConfig cfg = defaults();
-    std::ifstream in(path);
-    if (!in.is_open()) {
-        return cfg;   // 文件不存在或者打不开，就当作全部用默认值
-    }
-
-    std::string line;
-    int number = 0;
-    double decimal = 0.0;
-    bool flag = false;
-
-    while (std::getline(in, line)) {
-        // 先去掉注释，再去掉首尾空格
-        std::string text = common::trim(stripComment(line));
-        if (text.empty()) continue;                      // 空行、纯注释行
-
-        std::string::size_type pos = text.find('=');
-        if (pos == std::string::npos) continue;          // 没有等号，不是配置行
-
-        std::string key = common::trim(text.substr(0, pos));
-        std::string value = common::trim(text.substr(pos + 1));
-        if (value.empty()) continue;                     // 等号后面没写值，保留默认值
-
-        if (key == "windowCount") {
-            if (common::parseInt(value, number) && number > 0) cfg.windowCount = number;
-        } else if (key == "specialWindowCount") {
-            if (common::parseInt(value, number) && number >= 0) cfg.specialWindowCount = number;
-        } else if (key == "openMinute") {
-            int minute = toMinute(value);
-            if (minute >= 0) cfg.openMinute = minute;
-        } else if (key == "closeMinute") {
-            int minute = toMinute(value);
-            if (minute >= 0) cfg.closeMinute = minute;
-        } else if (key == "generalMin") {
-            if (common::parseInt(value, number) && number >= 0) cfg.limits.generalMin = number;
-        } else if (key == "generalMax") {
-            if (common::parseInt(value, number) && number > 0) cfg.limits.generalMax = number;
-        } else if (key == "specialMin") {
-            if (common::parseInt(value, number) && number >= 0) cfg.limits.specialMin = number;
-        } else if (key == "specialMax") {
-            if (common::parseInt(value, number) && number > 0) cfg.limits.specialMax = number;
-        } else if (key == "generalArrivalMean") {
-            if (common::parseDouble(value, decimal) && decimal > 0) cfg.generalArrivalMean = decimal;
-        } else if (key == "specialArrivalMean") {
-            if (common::parseDouble(value, decimal) && decimal > 0) cfg.specialArrivalMean = decimal;
-        } else if (key == "seed") {
-            if (common::parseInt(value, number) && number > 0) {
-                cfg.seed = static_cast<std::uint32_t>(number);
-            }
-        } else if (key == "serveUntilEmpty") {
-            if (toBool(value, flag)) cfg.serveUntilEmpty = flag;
-        }
-        // 其它不认识的 key 直接跳过，保证旧配置文件也能正常读
-    }
+    entity::SimulationConfig cfg;
+    // 这里的值就是 SimulationConfig 里的默认值，写出来是为了让人一眼看到
+    cfg.windowCount = 4;
+    cfg.specialWindowCount = 1;
+    cfg.openMinute = 0;
+    cfg.closeMinute = 480;
+    cfg.generalArrivalMean = 4.0;
+    cfg.specialArrivalMean = 12.0;
+    cfg.seed = 20261209;
+    cfg.serveUntilEmpty = true;
     return cfg;
 }
 
-bool ConfigService::save(const std::string& path, const entity::SimulationConfig& cfg) {
-    std::ofstream out(path);
-    if (!out.is_open()) return false;
+// -----------------------------------------------------------------------------
+// 读配置
+//   每行形如 windowCount = 4
+//   找到 '=' 切开，左边是键，右边是值。
+//   认识的键就赋值，不认识的忽略（这样以后加字段不会读旧文件就报错）。
+// -----------------------------------------------------------------------------
+entity::SimulationConfig ConfigService::load(const std::string& path) {
+    entity::SimulationConfig cfg = defaults();
 
-    out << "# bank-sim 参数配置（key=value，# 后面的内容是注释）\n"
-        << "windowCount=" << cfg.windowCount << "\n"
-        << "specialWindowCount=" << cfg.specialWindowCount << "\n"
-        << "openMinute=" << cfg.openMinute << "\n"
-        << "closeMinute=" << cfg.closeMinute << "\n"
-        << "generalMin=" << cfg.limits.generalMin << "\n"
-        << "generalMax=" << cfg.limits.generalMax << "\n"
-        << "specialMin=" << cfg.limits.specialMin << "\n"
-        << "specialMax=" << cfg.limits.specialMax << "\n"
-        << "generalArrivalMean=" << cfg.generalArrivalMean << "\n"
-        << "specialArrivalMean=" << cfg.specialArrivalMean << "\n"
-        << "seed=" << cfg.seed << "\n"
-        << "serveUntilEmpty=" << (cfg.serveUntilEmpty ? 1 : 0) << "\n";
+    std::ifstream in(path.c_str());
+    if (!in.is_open()) {
+        std::cerr << "[提示] 配置文件打不开，使用默认配置：" << path << "\n";
+        return cfg;
+    }
+
+    std::string line;
+    while (std::getline(in, line)) {
+        line = trim(line);
+        if (line.size() == 0) continue;
+        if (line[0] == '#') continue;
+
+        int pos = (int)line.find('=');
+        if (pos < 0) continue;
+
+        std::string key = trim(line.substr(0, pos));
+        std::string value = trim(line.substr(pos + 1));
+
+        if (key == "windowCount") {
+            cfg.windowCount = atoi(value.c_str());
+        } else if (key == "specialWindowCount") {
+            cfg.specialWindowCount = atoi(value.c_str());
+        } else if (key == "openMinute") {
+            cfg.openMinute = atoi(value.c_str());
+        } else if (key == "closeMinute") {
+            cfg.closeMinute = atoi(value.c_str());
+        } else if (key == "generalArrivalMean") {
+            cfg.generalArrivalMean = atof(value.c_str());
+        } else if (key == "specialArrivalMean") {
+            cfg.specialArrivalMean = atof(value.c_str());
+        } else if (key == "seed") {
+            cfg.seed = (unsigned int)atoi(value.c_str());
+        } else if (key == "serveUntilEmpty") {
+            cfg.serveUntilEmpty = (value == "1" || value == "true");
+        } else if (key == "generalMin") {
+            cfg.limits.generalMin = atoi(value.c_str());
+        } else if (key == "generalMax") {
+            cfg.limits.generalMax = atoi(value.c_str());
+        } else if (key == "specialMin") {
+            cfg.limits.specialMin = atoi(value.c_str());
+        } else if (key == "specialMax") {
+            cfg.limits.specialMax = atoi(value.c_str());
+        }
+    }
+
+    return cfg;
+}
+
+// -----------------------------------------------------------------------------
+// 写配置：一项一行，下次 load 能原样读回来
+// -----------------------------------------------------------------------------
+bool ConfigService::save(const std::string& path, const entity::SimulationConfig& cfg) {
+    std::ofstream out(path.c_str());
+    if (!out.is_open()) {
+        std::cerr << "[错误] 配置文件写不了：" << path << "\n";
+        return false;
+    }
+
+    out << "# 银行排队仿真配置\n";
+    out << "windowCount = " << cfg.windowCount << "\n";
+    out << "specialWindowCount = " << cfg.specialWindowCount << "\n";
+    out << "openMinute = " << cfg.openMinute << "\n";
+    out << "closeMinute = " << cfg.closeMinute << "\n";
+    out << "generalArrivalMean = " << cfg.generalArrivalMean << "\n";
+    out << "specialArrivalMean = " << cfg.specialArrivalMean << "\n";
+    out << "seed = " << cfg.seed << "\n";
+    out << "serveUntilEmpty = " << (cfg.serveUntilEmpty ? 1 : 0) << "\n";
+    out << "generalMin = " << cfg.limits.generalMin << "\n";
+    out << "generalMax = " << cfg.limits.generalMax << "\n";
+    out << "specialMin = " << cfg.limits.specialMin << "\n";
+    out << "specialMax = " << cfg.limits.specialMax << "\n";
+
     return true;
 }
 
+// -----------------------------------------------------------------------------
+// 校验：一条一条查，第一条不满足就返回，并把原因写给人看
+// -----------------------------------------------------------------------------
 bool ConfigService::validate(const entity::SimulationConfig& cfg, std::string* error) const {
-    // 分开判断，是为了能告诉用户具体哪一项不对
+    if (error != 0) *error = "";
+
     if (cfg.windowCount <= 0) {
-        if (error) *error = "窗口数必须大于 0";
+        if (error != 0) *error = "窗口数必须大于 0";
         return false;
     }
-    if (cfg.specialWindowCount < 0 || cfg.specialWindowCount > cfg.windowCount) {
-        if (error) *error = "特殊窗口数要在 0 到窗口数之间";
+    if (cfg.specialWindowCount < 0) {
+        if (error != 0) *error = "特殊窗口数不能是负数";
         return false;
     }
-    if (cfg.openMinute < 0 || cfg.closeMinute <= cfg.openMinute) {
-        if (error) *error = "营业结束时间必须晚于开始时间";
+    if (cfg.specialWindowCount > cfg.windowCount) {
+        if (error != 0) *error = "特殊窗口数不能超过总窗口数";
         return false;
     }
-    if (cfg.limits.generalMin < 0 || cfg.limits.generalMax <= 0
-            || cfg.limits.generalMin > cfg.limits.generalMax) {
-        if (error) *error = "一般业务时长上下限不合法";
-        return false;
-    }
-    if (cfg.limits.specialMin < 0 || cfg.limits.specialMax <= 0
-            || cfg.limits.specialMin > cfg.limits.specialMax) {
-        if (error) *error = "特殊业务时长上下限不合法";
+    if (cfg.closeMinute <= cfg.openMinute) {
+        if (error != 0) *error = "关门时间必须晚于开门时间";
         return false;
     }
     if (cfg.generalArrivalMean <= 0 || cfg.specialArrivalMean <= 0) {
-        if (error) *error = "到达间隔均值必须大于 0";
+        if (error != 0) *error = "平均到达间隔必须大于 0";
         return false;
     }
-    return cfg.validate();
+    if (cfg.limits.generalMax <= 0 || cfg.limits.specialMax <= 0) {
+        if (error != 0) *error = "办理时长上限必须大于 0";
+        return false;
+    }
+    if (cfg.limits.generalMin > cfg.limits.generalMax ||
+        cfg.limits.specialMin > cfg.limits.specialMax) {
+        if (error != 0) *error = "办理时长的下限不能大于上限";
+        return false;
+    }
+    return true;
 }
 
-} // namespace neu::bank::service
+} // service
+} // bank
+} // neu

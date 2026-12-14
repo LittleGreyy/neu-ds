@@ -9,19 +9,27 @@ std::string RandomInputStrategy::describe() const { return "随机输入"; }
 std::vector<entity::InputRecord> RandomInputStrategy::prepareWithCount(
         const entity::SimulationConfig& cfg, int count) {
     std::vector<entity::InputRecord> out;
-    common::Random rng(cfg.seed);
-    int t = cfg.openMinute;
+    common::Random rng(cfg.seed);      // 同一个 seed 每次生成的数据都一样，方便复现
+    int now = cfg.openMinute;
+
     for (int i = 0; i < count; ++i) {
-        double gi = rng.exponential(cfg.generalArrivalMean);
-        double si = rng.exponential(cfg.specialArrivalMean);
-        t += static_cast<int>(gi + si) / 2 + 1;      // 双随机流合成到达间隔
+        // 先决定业务类型：大约 30% 是特殊业务
+        entity::ServiceType type = entity::ServiceType::General;
+        if (rng.uniform(0.0, 1.0) < 0.3) type = entity::ServiceType::Special;
+
+        // 到达间隔服从负指数分布，均值按业务类型取
+        double mean = cfg.generalArrivalMean;
+        if (type == entity::ServiceType::Special) mean = cfg.specialArrivalMean;
+        int gap = static_cast<int>(rng.exponential(mean));
+        if (gap < 1) gap = 1;              // 至少隔 1 分钟，避免同一分钟挤一堆
+        now += gap;
+        if (now > cfg.closeMinute) break; // 过了停止取号时间就不再生成
+
         entity::InputRecord rec;
-        rec.id = i + 1;
-        rec.arriveTime = t;
-        rec.type = (rng.uniform(0.0, 1.0) < 0.3) ? entity::ServiceType::Special
-                                                  : entity::ServiceType::General;
-        int lo = cfg.limits.minFor(rec.type), hi = cfg.limits.maxFor(rec.type);
-        rec.duration = rng.uniformInt(lo, hi);
+        rec.id = static_cast<int>(out.size()) + 1;
+        rec.arriveTime = now;
+        rec.type = type;
+        rec.duration = rng.uniformInt(cfg.limits.minFor(type), cfg.limits.maxFor(type));
         rec.hasDuration = true;
         out.push_back(rec);
     }
@@ -30,9 +38,13 @@ std::vector<entity::InputRecord> RandomInputStrategy::prepareWithCount(
 
 std::vector<entity::InputRecord> RandomInputStrategy::prepare(
         const entity::SimulationConfig& cfg) {
+    // 按营业时长和平均到达间隔估一下大概来多少人
     int span = cfg.closeMinute - cfg.openMinute;
-    int n = static_cast<int>(span / ((cfg.generalArrivalMean + cfg.specialArrivalMean) / 2));
-    return prepareWithCount(cfg, n > 0 ? n : 10);
+    double mean = (cfg.generalArrivalMean + cfg.specialArrivalMean) / 2.0;
+    int count = 10;
+    if (mean > 0) count = static_cast<int>(span / mean);
+    if (count < 10) count = 10;
+    return prepareWithCount(cfg, count);
 }
 
 std::vector<entity::InputRecord> InputSourceService::random(

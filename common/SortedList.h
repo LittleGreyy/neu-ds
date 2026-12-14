@@ -46,21 +46,23 @@ public:
     }
 
     // 只保留前 n 个（Top-N 剪枝）
+    // 注意 n 比链表长度大时什么都不用删，n 等于 0 就是清空
     void truncate(std::size_t n) {
+        if (n == 0) { clear(); return; }
+        if (n >= size_) return;
+
+        // p 走到第 n 个结点
         Node* p = head_;
-        std::size_t i = 0;
-        while (p && i < n) { p = p->next; ++i; }
-        while (p) {
-            Node* old = p;
-            p = p->next;
+        for (std::size_t i = 1; i < n; ++i) p = p->next;
+
+        // 第 n+1 个结点开始全部删掉
+        Node* rest = p->next;
+        p->next = nullptr;
+        while (rest) {
+            Node* old = rest;
+            rest = rest->next;
             delete old;
             --size_;
-        }
-        if (i == 0) head_ = nullptr;
-        else {
-            Node* last = head_;
-            for (std::size_t k = 1; k < n; ++k) last = last->next;
-            last->next = nullptr;
         }
     }
 

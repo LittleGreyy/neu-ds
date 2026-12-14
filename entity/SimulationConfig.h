@@ -19,12 +19,22 @@ struct SimulationConfig {
     std::uint32_t seed = 20261209;
     bool serveUntilEmpty = true;           // 停止取号后已取号客户办完
 
+    // 只做纯值校验，不查数据库、不打印
     bool validate() const {
-        return windowCount > 0 && specialWindowCount >= 0
-            && specialWindowCount <= windowCount
-            && closeMinute > openMinute
-            && limits.generalMax > 0 && limits.specialMax > 0
-            && generalArrivalMean > 0 && specialArrivalMean > 0;
+        if (windowCount <= 0) return false;                       // 至少要有一个窗口
+        if (specialWindowCount < 0) return false;
+        if (specialWindowCount > windowCount) return false;       // 特殊窗口不能比窗口总数还多
+        if (openMinute < 0) return false;
+        if (closeMinute <= openMinute) return false;              // 营业结束要晚于开始
+        if (limits.generalMin < 0) return false;
+        if (limits.generalMax <= 0) return false;
+        if (limits.generalMin > limits.generalMax) return false;  // 下限不能大于上限
+        if (limits.specialMin < 0) return false;
+        if (limits.specialMax <= 0) return false;
+        if (limits.specialMin > limits.specialMax) return false;
+        if (generalArrivalMean <= 0) return false;                // 到达间隔均值必须为正
+        if (specialArrivalMean <= 0) return false;
+        return true;
     }
     std::string summary() const {
         return "窗口=" + std::to_string(windowCount)

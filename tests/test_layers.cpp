@@ -1,6 +1,8 @@
 // 分层与数据结构自检：不依赖 MySQL，验证课设核心容器与统计口径
 #include <cassert>
 #include <cmath>
+#include <cstdio>
+#include <fstream>
 #include <iostream>
 #include <vector>
 
@@ -14,6 +16,11 @@
 #include "entity/InputRecord.h"
 #include "entity/SimulationConfig.h"
 #include "entity/TypeStat.h"
+#include "dao/ConfigDao.h"
+#include "dao/InputRecordDao.h"
+#include "service/ConfigService.h"
+#include "service/FileInputStrategy.h"
+#include "service/RandomInputStrategy.h"
 #include "service/StatisticsService.h"
 
 using namespace neu::bank;
@@ -85,6 +92,108 @@ int main() {
     assert(rep.totalArrived == 0);
     std::cout << "[OK] service → entity 依赖方向成立\n";
 
-    std::cout << "\n全部自检通过：common / entity / service 三层结构与数据结构核心正常。\n";
+    // 10) 甲：SortedList truncate 的边界情况（n 比长度大、n = 0）
+    common::SortedList<int> trimList;
+    for (int v = 1; v <= 4; ++v) trimList.insert(v);
+    trimList.truncate(10);
+    assert(trimList.size() == 4 && trimList.front() == 1);
+    trimList.truncate(0);
+    assert(trimList.empty() && trimList.size() == 0);
+    std::cout << "[OK] SortedList truncate 边界：n>=size 不动，n=0 清空\n";
+
+    // 11) 甲：配置存盘再读回；文件不存在时整份用默认值
+    service::ConfigService configService;
+    entity::SimulationConfig savedCfg;
+    savedCfg.windowCount = 6;
+    savedCfg.specialWindowCount = 2;
+    savedCfg.openMinute = 30;
+    savedCfg.closeMinute = 510;
+    savedCfg.limits.generalMin = 2;
+    savedCfg.limits.generalMax = 4;
+    savedCfg.limits.specialMin = 3;
+    savedCfg.limits.specialMax = 12;
+    savedCfg.generalArrivalMean = 3.5;
+    savedCfg.specialArrivalMean = 10.0;
+    savedCfg.seed = 12345;
+    savedCfg.serveUntilEmpty = false;
+    assert(configService.validate(savedCfg, nullptr));
+    assert(configService.save("jia_config_tmp.txt", savedCfg));
+
+    entity::SimulationConfig loadedCfg = configService.load("jia_config_tmp.txt");
+    assert(loadedCfg.windowCount == 6 && loadedCfg.specialWindowCount == 2);
+    assert(loadedCfg.openMinute == 30 && loadedCfg.closeMinute == 510);
+    assert(loadedCfg.limits.generalMin == 2 && loadedCfg.limits.generalMax == 4);
+    assert(loadedCfg.limits.specialMin == 3 && loadedCfg.limits.specialMax == 12);
+    assert(loadedCfg.seed == 12345 && !loadedCfg.serveUntilEmpty);
+    assert(loadedCfg.generalArrivalMean > 3.4 && loadedCfg.generalArrivalMean < 3.6);
+    std::remove("jia_config_tmp.txt");
+
+    entity::SimulationConfig missingCfg = configService.load("jia_no_such_config.txt");
+    assert(missingCfg.windowCount == entity::SimulationConfig{}.windowCount);
+    std::cout << "[OK] ConfigService：存盘 / 读取 / 缺省值\n";
+
+    // 12) 甲：文件输入跳过坏行、超限时长按上限截断、缺时长给估计值
+    {
+        std::ofstream csv("jia_input_tmp.csv");
+        csv << "\xEF\xBB\xBF# 这行故意带 UTF-8 BOM 的注释\n"
+            << "arrive_time,type,duration\n"
+            << "40,general,3\n"
+            << "bad,general,3\n"
+            << "50,special,99\n"
+            << "600,general,2\n"
+            << "60,g\n";
+        csv.close();
+
+        service::FileInputStrategy fileInput("jia_input_tmp.csv");
+        std::vector<entity::InputRecord> records = fileInput.prepare(savedCfg);
+        assert(records.size() == 3);                    // 坏行、超出营业时间的行被跳过
+        assert(records[0].arriveTime == 40 && records[0].type == entity::ServiceType::General);
+        assert(records[0].duration == 3 && records[0].hasDuration);
+        assert(records[1].type == entity::ServiceType::Special);
+        assert(records[1].duration == 12);              // 99 被截到 specialMax
+        assert(!records[2].hasDuration && records[2].duration > 0);
+        std::remove("jia_input_tmp.csv");
+    }
+    std::cout << "[OK] FileInputStrategy：坏行/超时间跳过，超限截断\n";
+
+    // 13) 甲：随机输入同 seed 可复现、到达时间递增、时长在范围内
+    {
+        service::RandomInputStrategy randomInput;
+        std::vector<entity::InputRecord> first = randomInput.prepareWithCount(savedCfg, 30);
+        std::vector<entity::InputRecord> second = randomInput.prepareWithCount(savedCfg, 30);
+        assert(!first.empty() && first.size() == second.size());
+        for (std::size_t i = 0; i < first.size(); ++i) {
+            assert(first[i].arriveTime == second[i].arriveTime);
+            assert(first[i].duration == second[i].duration);
+            if (i > 0) assert(first[i].arriveTime > first[i - 1].arriveTime);
+            int low = savedCfg.limits.minFor(first[i].type);
+            int high = savedCfg.limits.maxFor(first[i].type);
+            assert(first[i].duration >= low && first[i].duration <= high);
+        }
+    }
+    std::cout << "[OK] RandomInputStrategy：同 seed 可复现 + 时间递增 + 时长受限\n";
+
+    // 14) 甲：Dao 行映射（驼峰字段 ↔ 下划线列名）
+    {
+        dao::Row row = dao::ConfigDao::toRow(savedCfg);
+        entity::SimulationConfig back = dao::ConfigDao::fromRow(row);
+        assert(back.windowCount == 6 && back.limits.specialMax == 12 && !back.serveUntilEmpty);
+
+        entity::InputRecord record;
+        record.id = 7;
+        record.runId = 3;
+        record.arriveTime = 45;
+        record.type = entity::ServiceType::Special;
+        record.duration = 9;
+        record.hasDuration = true;
+        dao::Row recordRow = dao::InputRecordDao::toRow(record);
+        entity::InputRecord recordBack = dao::InputRecordDao::fromRow(recordRow);
+        assert(recordBack.id == 7 && recordBack.runId == 3);
+        assert(recordBack.arriveTime == 45 && recordBack.type == entity::ServiceType::Special);
+        assert(recordBack.duration == 9 && recordBack.hasDuration);
+    }
+    std::cout << "[OK] ConfigDao / InputRecordDao 行映射\n";
+
+    std::cout << "\n全部自检通过：common / entity / dao / service 分层与甲/乙/丙核心功能正常。\n";
     return 0;
 }
